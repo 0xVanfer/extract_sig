@@ -1,0 +1,7 @@
+# Required for Keccak-256 hash computation (Ethereum's hash function)
+pycryptodome>=3.20.0
+
+# Optional alternatives (not needed if pycryptodome is installed)
+# pysha3>=1.0.2
+# eth-hash[pycryptodome]>=0.5.0
+# web3>=6.0.0
