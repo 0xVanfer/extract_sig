@@ -1,0 +1,331 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Solidity Signature Extractor</title>
+    <link rel="stylesheet" href="styles.css">
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🔍</text></svg>">
+</head>
+<body>
+    <div class="app-container">
+        <!-- Header -->
+        <header class="header">
+            <div class="header-content">
+                <h1>
+                    <span class="logo">🔍</span>
+                    Solidity Signature Extractor
+                </h1>
+                <p class="subtitle">Extract Solidity function and error signatures from GitHub/GitLab repositories</p>
+            </div>
+        </header>
+
+        <!-- Main Content -->
+        <main class="main-content">
+            <!-- Input Section -->
+            <section class="input-section">
+                <div class="input-card">
+                    <div class="input-header">
+                        <h2>📥 Enter Repository URL</h2>
+                        <div class="input-help">
+                            <button class="help-btn" id="helpBtn" aria-label="Help">?</button>
+                        </div>
+                    </div>
+                    
+                    <div class="input-group">
+                        <div class="input-wrapper">
+                            <input 
+                                type="text" 
+                                id="repoUrl" 
+                                placeholder="https://github.com/user/repo or https://github.com/user/repo/tree/main/contracts"
+                                autocomplete="off"
+                                spellcheck="false"
+                            >
+                            <div class="input-icon">
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                    <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/>
+                                    <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>
+                                </svg>
+                            </div>
+                        </div>
+                        <button id="extractBtn" class="btn btn-primary">
+                            <span class="btn-text">Extract</span>
+                            <span class="btn-loading">
+                                <svg class="spinner" viewBox="0 0 24 24">
+                                    <circle cx="12" cy="12" r="10" stroke="currentColor" stroke-width="3" fill="none" stroke-dasharray="31.4 31.4" stroke-linecap="round"/>
+                                </svg>
+                            </span>
+                        </button>
+                    </div>
+
+                    <div class="url-examples">
+                        <span class="examples-label">Examples:</span>
+                        <button class="example-btn" data-url="https://github.com/OpenZeppelin/openzeppelin-contracts/tree/master/contracts/token/ERC20">OpenZeppelin ERC20</button>
+                        <button class="example-btn" data-url="https://github.com/Uniswap/v3-core/tree/main/contracts">Uniswap V3</button>
+                        <button class="example-btn" data-url="https://github.com/aave/aave-v3-core/tree/master/contracts">Aave V3</button>
+                    </div>
+                    
+                    <!-- Branch selection (always visible) -->
+                    <div class="branch-section" id="branchSection">
+                        <label for="branchSelect" class="token-label">Branch:</label>
+                        <select id="branchSelect" class="branch-select">
+                            <option value="">-- Enter URL to load branches --</option>
+                        </select>
+                        <button id="loadBranchesBtn" class="btn btn-secondary btn-sm">Load Branches</button>
+                    </div>
+                    
+                    <!-- Access Token (optional) -->
+                    <div class="token-section">
+                        <label for="accessToken" class="token-label">Access Token (optional, for private repos):</label>
+                        <input type="password" id="accessToken" class="token-input" placeholder="Enter GitHub or GitLab Access Token">
+                    </div>
+                </div>
+
+                <!-- Help Modal -->
+                <div id="helpModal" class="modal">
+                    <div class="modal-content">
+                        <div class="modal-header">
+                            <h3>📖 Usage Guide</h3>
+                            <button class="modal-close" id="closeHelp">&times;</button>
+                        </div>
+                        <div class="modal-body">
+                            <h4>Supported URL Formats</h4>
+                            <ul>
+                                <li><strong>Repository Root:</strong> <code>https://github.com/user/repo</code></li>
+                                <li><strong>Specific Directory:</strong> <code>https://github.com/user/repo/tree/main/contracts</code></li>
+                                <li><strong>Single File:</strong> <code>https://github.com/user/repo/blob/main/Contract.sol</code></li>
+                                <li><strong>GitLab Repository:</strong> <code>https://gitlab.com/user/repo</code></li>
+                            </ul>
+                            
+                            <h4>Features</h4>
+                            <ul>
+                                <li>🔍 Scans all <code>.sol</code> files (excludes <code>.t.sol</code> test files)</li>
+                                <li>📤 Extracts only <code>public</code>/<code>external</code> functions</li>
+                                <li>❌ Extracts custom error definitions</li>
+                                <li>📦 Flattens struct parameters to tuple types</li>
+                                <li>🔄 Normalizes types (e.g., <code>address payable</code> → <code>address</code>)</li>
+                                <li>#️⃣ Computes Keccak-256 function selectors (4-byte)</li>
+                            </ul>
+
+                            <h4>Notes</h4>
+                            <ul>
+                                <li>GitHub API has rate limits (unauthenticated: 60 requests/hour)</li>
+                                <li>Large repositories may take longer to load</li>
+                                <li>Private repositories require an Access Token</li>
+                            </ul>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- Progress Section -->
+            <section id="progressSection" class="progress-section hidden">
+                <div class="progress-card">
+                    <div class="progress-header">
+                        <span class="progress-icon">⏳</span>
+                        <span id="progressText">Fetching repository info...</span>
+                    </div>
+                    <div class="progress-bar-container">
+                        <div id="progressBar" class="progress-bar"></div>
+                    </div>
+                    <div class="progress-details">
+                        <span id="progressDetails">Preparing...</span>
+                    </div>
+                </div>
+            </section>
+
+            <!-- Error Section -->
+            <section id="errorSection" class="error-section hidden">
+                <div class="error-card">
+                    <div class="error-header">
+                        <span class="error-icon">❌</span>
+                        <span class="error-title">Error Occurred</span>
+                    </div>
+                    <p id="errorMessage" class="error-message"></p>
+                    <button id="retryBtn" class="btn btn-secondary">Retry</button>
+                </div>
+            </section>
+
+            <!-- Results Section -->
+            <section id="resultsSection" class="results-section hidden">
+                <!-- Stats -->
+                <div class="stats-row">
+                    <div class="stat-card">
+                        <div class="stat-icon">📁</div>
+                        <div class="stat-info">
+                            <div class="stat-value" id="filesCount">0</div>
+                            <div class="stat-label">Files</div>
+                        </div>
+                    </div>
+                    <div class="stat-card">
+                        <div class="stat-icon">⚡</div>
+                        <div class="stat-info">
+                            <div class="stat-value" id="functionsCount">0</div>
+                            <div class="stat-label">Functions</div>
+                        </div>
+                    </div>
+                    <div class="stat-card">
+                        <div class="stat-icon">⚠️</div>
+                        <div class="stat-info">
+                            <div class="stat-value" id="errorsCount">0</div>
+                            <div class="stat-label">Errors</div>
+                        </div>
+                    </div>
+                    <div class="stat-card">
+                        <div class="stat-icon">📦</div>
+                        <div class="stat-info">
+                            <div class="stat-value" id="structsCount">0</div>
+                            <div class="stat-label">Structs</div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Toolbar -->
+                <div class="toolbar">
+                    <div class="search-group">
+                        <div class="search-wrapper">
+                            <input 
+                                type="text" 
+                                id="searchInput" 
+                                placeholder="Search function name, signature or selector..."
+                                autocomplete="off"
+                            >
+                            <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                <circle cx="11" cy="11" r="8"/>
+                                <path d="m21 21-4.35-4.35"/>
+                            </svg>
+                        </div>
+                    </div>
+                    <div class="toolbar-actions">
+                        <div class="tab-group">
+                            <button class="tab-btn active" data-tab="functions">Functions</button>
+                            <button class="tab-btn" data-tab="errors">Errors</button>
+                            <button class="tab-btn" data-tab="abi">ABI</button>
+                            <button class="tab-btn" data-tab="all">All</button>
+                        </div>
+                        <div class="export-group">
+                            <button id="copyBtn" class="btn btn-icon" title="Copy to clipboard">
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                    <rect x="9" y="9" width="13" height="13" rx="2" ry="2"/>
+                                    <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>
+                                </svg>
+                            </button>
+                            <div class="dropdown">
+                                <button id="exportBtn" class="btn btn-icon" title="Export">
+                                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                        <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+                                        <polyline points="7 10 12 15 17 10"/>
+                                        <line x1="12" y1="15" x2="12" y2="3"/>
+                                    </svg>
+                                </button>
+                                <div class="dropdown-menu">
+                                    <button class="dropdown-item" data-format="markdown">Export Markdown</button>
+                                    <button class="dropdown-item" data-format="json">Export JSON</button>
+                                    <button class="dropdown-item" data-format="csv">Export CSV</button>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Results Table -->
+                <div class="table-container">
+                    <table class="results-table" id="resultsTable">
+                        <thead>
+                            <tr>
+                                <th class="col-type">Type</th>
+                                <th class="col-name sortable" data-sort="name">Name <span class="sort-icon">↕</span></th>
+                                <th class="col-selector sortable" data-sort="selector">Selector <span class="sort-icon">↕</span></th>
+                                <th class="col-signature">Canonical Signature</th>
+                                <th class="col-source">Source File</th>
+                                <th class="col-actions">Actions</th>
+                            </tr>
+                        </thead>
+                        <tbody id="resultsBody">
+                            <!-- Results will be inserted here -->
+                        </tbody>
+                    </table>
+                </div>
+
+                <!-- Pagination -->
+                <div class="pagination" id="pagination">
+                    <button class="page-btn" id="prevPage" disabled>
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <polyline points="15 18 9 12 15 6"/>
+                        </svg>
+                    </button>
+                    <span class="page-info">
+                        Page <span id="currentPage">1</span> / <span id="totalPages">1</span>
+                    </span>
+                    <button class="page-btn" id="nextPage" disabled>
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <polyline points="9 18 15 12 9 6"/>
+                        </svg>
+                    </button>
+                    <select id="pageSize" class="page-size">
+                        <option value="25">25 / page</option>
+                        <option value="50" selected>50 / page</option>
+                        <option value="100">100 / page</option>
+                        <option value="all">All</option>
+                    </select>
+                </div>
+
+                <!-- ABI Section (hidden by default) -->
+                <div id="abiSection" class="abi-container hidden">
+                    <div class="abi-list" id="abiList">
+                        <!-- ABI items will be inserted here -->
+                    </div>
+                </div>
+
+                <!-- 4byte Upload Section -->
+                <div class="upload-4byte-section">
+                    <div class="upload-4byte-info">
+                        <span class="icon">🌐</span>
+                        <div class="upload-4byte-text">
+                            <h4>Upload to 4byte.directory</h4>
+                            <p>Submit extracted function and error signatures to the public signature database</p>
+                        </div>
+                    </div>
+                    <button id="upload4byteBtn" class="btn btn-success">
+                        <span class="btn-text">📤 Upload Signatures</span>
+                        <span class="btn-loading">
+                            <svg class="spinner" viewBox="0 0 24 24">
+                                <circle cx="12" cy="12" r="10" stroke="currentColor" stroke-width="3" fill="none" stroke-dasharray="31.4 31.4" stroke-linecap="round"/>
+                            </svg>
+                        </span>
+                    </button>
+                </div>
+            </section>
+
+            <!-- Debug Section -->
+            <section id="debugSection" class="debug-section hidden">
+                <details class="debug-details">
+                    <summary>🔧 Debug Info</summary>
+                    <div class="debug-content">
+                        <pre id="debugOutput"></pre>
+                    </div>
+                </details>
+            </section>
+        </main>
+
+        <!-- Footer -->
+        <footer class="footer">
+            <p>
+                Powered by <a href="https://github.com" target="_blank">GitHub API</a> and 
+                <a href="https://gitlab.com" target="_blank">GitLab API</a> |
+                <a href="https://www.4byte.directory/" target="_blank">4byte.directory</a>
+            </p>
+        </footer>
+
+        <!-- Toast Container -->
+        <div id="toastContainer" class="toast-container"></div>
+    </div>
+
+    <!-- Scripts -->
+    <script src="sha3.js"></script>
+    <script src="keccak256.js"></script>
+    <script src="solidity-parser.js"></script>
+    <script src="repo-fetcher.js"></script>
+    <script src="app.js"></script>
+</body>
+</html>

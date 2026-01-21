@@ -1,120 +1,136 @@
-# Solidity Function Signature Extractor
+# Solidity Signature Extractor
 
-A lightweight tool to extract function and error signatures from Solidity smart contracts and compute their 4-byte selectors. Optionally submit signatures to [4byte.directory](https://www.4byte.directory/).
+A pure static web application for extracting function and error signatures from Solidity smart contracts in GitHub/GitLab repositories.
 
 ## Features
 
--   🔍 Scans all `.sol` files (excludes `.t.sol` test files)
--   📤 Extracts only `public`/`external` functions (skips `internal`/`private`)
--   ❌ Extracts custom error definitions
--   📦 Flattens struct parameters to tuple types for canonical signatures
--   🔄 Normalizes types (`address payable` → `address`, `enum` → `uint8`)
--   ⏭️ Skips functions with mapping parameters
--   #️⃣ Computes Keccak-256 function selectors (4-byte)
--   🌐 Optional submission to 4byte.directory API
+- 🔍 **Direct Repository Access** - Supports GitHub and GitLab repository URLs (including self-hosted instances)
+- 📤 **Function Extraction** - Extracts only `public`/`external` functions
+- ❌ **Error Extraction** - Extracts custom `error` definitions
+- 📦 **Struct Flattening** - Flattens struct parameters to tuple types
+- 🔄 **Type Normalization** - Handles type aliases (e.g., `uint` → `uint256`, `address payable` → `address`)
+- #️⃣ **Selector Computation** - Calculates Keccak-256 4-byte selectors
+- 🔐 **Private Repository Support** - Access private repos via Access Token
+- 📊 **Search & Filter** - Quick search and filter results
+- 💾 **Export** - Export to Markdown, JSON, or CSV format
+- 📤 **4byte.directory Upload** - Submit signatures to the public database (batch upload)
+- 📝 **ABI Generation** - Auto-generate contract ABI JSON
 
-## Installation
+## Quick Start
 
-```bash
-pip install pycryptodome
-```
+### Option 1: Local HTTP Server
 
-Or install from requirements:
-
-```bash
-pip install -r requirements.txt
-```
-
-## Usage
-
-### Basic Usage
+Due to browser security restrictions, you need to access via an HTTP server:
 
 ```bash
-# Extract from a contracts directory
-python extract_function_signatures.py /path/to/contracts
+# Using Python
+python3 -m http.server 8080
 
-# Use environment variable
-export CONTRACTS_DIR=/path/to/contracts
-python extract_function_signatures.py
+# Or using Node.js
+npx serve .
+
+# Then open http://localhost:8080
 ```
 
-### Command Line Options
+### Option 2: Static Hosting
+
+Deploy directly to any static file hosting service:
+
+- GitHub Pages
+- Netlify
+- Vercel
+- Cloudflare Pages
+
+## Supported URL Formats
+
+The extractor automatically detects the repository from any URL and scans **all `.sol` files** in the entire repository (not just a specific directory). You can provide any of these URL formats:
+
+| Format             | Example                                                     |
+| ------------------ | ----------------------------------------------------------- |
+| Repository Root    | `https://github.com/user/repo`                              |
+| Specific Directory | `https://github.com/user/repo/tree/main/contracts`          |
+| Single File        | `https://github.com/user/repo/blob/main/Contract.sol`       |
+| With Line Number   | `https://github.com/user/repo/blob/main/Contract.sol#L123`  |
+| GitLab Repository  | `https://gitlab.com/user/repo`                              |
+| GitLab File        | `https://gitlab.com/user/repo/-/blob/main/Contract.sol#L45` |
+| Self-hosted GitLab | `http://gitlab.internal/group/project`                      |
+
+> **Note:** Regardless of the URL path you provide, the tool will always search all `.sol` files in the repository root.
+
+## URL Parameters
+
+You can specify a repository via URL parameters:
 
 ```
-python extract_function_signatures.py [contracts_dir] [options]
-
-Arguments:
-  contracts_dir              Path to Solidity contracts directory
-                             (default: ../contracts or $CONTRACTS_DIR)
-
-Options:
-  -h, --help                 Show help message
-  -o, --output FILE          Output file path (default: ./function_signatures.md)
-  -d, --debug FILE           Debug log path (default: ./function_signatures_debug.txt)
-  --submit                   Submit signatures to 4byte.directory API
-  --no-debug                 Skip debug file generation
+http://localhost:8080?repo=https://github.com/OpenZeppelin/openzeppelin-contracts/tree/master/contracts/token/ERC20
 ```
 
-### Examples
+## Project Structure
+
+```
+├── index.html          # Main page
+├── styles.css          # Stylesheet
+├── sha3.js             # js-sha3 library (Keccak-256)
+├── keccak256.js        # Keccak-256 wrapper
+├── solidity-parser.js  # Solidity parser
+├── repo-fetcher.js     # GitHub/GitLab API integration
+└── app.js              # Main application logic
+```
+
+## Core Modules
+
+1. **Keccak256** - Keccak-256 hash wrapper based on js-sha3 library for computing function selectors
+2. **SolidityParser** - Parses Solidity source code, extracts struct, enum, function, and error definitions
+3. **RepoFetcher** - Fetches repository files via GitHub/GitLab API with token authentication support
+4. **App** - Main application logic, handles UI interactions
+
+## Notes
+
+### API Rate Limits
+
+- **GitHub** (unauthenticated): 60 requests/hour
+- **GitHub** (authenticated): 5000 requests/hour
+- **GitLab**: Similar limits
+
+For large repositories or frequent use, we recommend using an Access Token.
+
+### Private Repositories
+
+Supports private repository access. Enter in the "Access Token" input field:
+
+- **GitHub**: Personal Access Token (requires `repo` scope)
+- **GitLab**: Access Token (requires `read_api` and `read_repository` scopes)
+
+Also supports self-hosted GitLab instances (e.g., `http://192.168.1.100/group/project`).
+
+### File Filtering
+
+- ✅ Scans all `.sol` files
+- ❌ Excludes `.t.sol` test files
+- ❌ Skips `internal`/`private` functions
+- ❌ Skips functions with `mapping` parameters
+
+### 4byte.directory Upload
+
+Signatures are uploaded in batches of 30 to avoid rate limiting. Progress is shown for each batch.
+
+## Development
+
+### Local Development
 
 ```bash
-# Extract signatures and save to custom file
-python extract_function_signatures.py ./contracts -o signatures.md
+# Start development server
+python3 -m http.server 8080 --bind 127.0.0.1
 
-# Extract and submit to 4byte.directory
-python extract_function_signatures.py ./contracts --submit
-
-# Quick extraction without debug output
-python extract_function_signatures.py ./contracts --no-debug
-
-# Use the shell script wrapper
-./run.sh ./contracts
-./run.sh --no-submit
+# Open in browser
+open http://localhost:8080
 ```
 
-## Output
+### Adding Features
 
-### Markdown Table (`function_signatures.md`)
-
-```markdown
-# Solidity Function Signatures
-
-## Functions
-
-| Function Name | Sighash  | Function Signature        |
-| ------------- | -------- | ------------------------- |
-| transfer      | a9059cbb | transfer(address,uint256) |
-| approve       | 095ea7b3 | approve(address,uint256)  |
-
-## Errors
-
-| Error Name          | Sighash  | Error Signature                      |
-| ------------------- | -------- | ------------------------------------ |
-| InsufficientBalance | f4d678b8 | InsufficientBalance(uint256,uint256) |
-```
-
-### Debug File (`function_signatures_debug.txt`)
-
-Contains detailed parsing logs, struct definitions, and signature sources for troubleshooting.
-
-## Environment Variables
-
-| Variable        | Description                 | Default        |
-| --------------- | --------------------------- | -------------- |
-| `CONTRACTS_DIR` | Path to contracts directory | `../contracts` |
-
-## Requirements
-
--   Python 3.7+
--   pycryptodome (for Keccak-256 hash computation)
-
-## How It Works
-
-1. **Parse**: Scans all `.sol` files for struct, enum, function, and error definitions
-2. **Flatten**: Converts struct types to canonical tuple representations
-3. **Normalize**: Applies type aliases (`uint` → `uint256`, `address payable` → `address`)
-4. **Hash**: Computes Keccak-256 hash and extracts 4-byte selector
-5. **Output**: Generates markdown table with signatures and selectors
+- Modify `solidity-parser.js` to enhance parsing capabilities
+- Modify `repo-fetcher.js` to support more platforms
+- Modify `app.js` to add new UI features
 
 ## License
 
