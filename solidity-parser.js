@@ -29,6 +29,43 @@ const SolidityParser = (function() {
         'byte': 'bytes1',
     };
 
+    // Common interface patterns that should be treated as address
+    // These are typically contract/interface types passed as parameters
+    const INTERFACE_PATTERNS = [
+        // Standard ERC interfaces
+        /^I?ERC\d+$/i,        // IERC20, ERC20, IERC721, etc.
+        // Common DeFi interfaces
+        /^I[A-Z][a-zA-Z0-9]*$/,  // Any interface starting with I + uppercase (ISwapRouter, IUniswapV3Pool, etc.)
+        // Specific well-known interfaces
+        'IERC20', 'IERC721', 'IERC1155', 'IERC4626', 'IERC20Permit',
+        'ISwapRouter', 'IUniswapV2Router', 'IUniswapV3Pool', 'IUniswapV2Pair',
+        'IAToken', 'IPool', 'ILendingPool', 'IPriceOracle',
+        'IWETH', 'IWETH9', 'WETH', 'WETH9',
+    ];
+
+    /**
+     * Check if a type name is a known interface/contract type
+     * that should be converted to address
+     */
+    function isInterfaceType(typeName) {
+        // Remove array suffix for checking
+        const baseType = typeName.replace(/\[\]$/, '').split('.').pop();
+        
+        // Check against string patterns
+        if (INTERFACE_PATTERNS.includes(baseType)) {
+            return true;
+        }
+        
+        // Check against regex patterns
+        for (const pattern of INTERFACE_PATTERNS) {
+            if (pattern instanceof RegExp && pattern.test(baseType)) {
+                return true;
+            }
+        }
+        
+        return false;
+    }
+
     /**
      * StructField - Represents a field in a struct
      */
@@ -500,6 +537,12 @@ const SolidityParser = (function() {
                 return `uint8${arraySuffix}`;
             }
 
+            // Check if it's an interface/contract type -> convert to address
+            if (isInterfaceType(baseType)) {
+                this.log(`  [INFO] Converting interface type to address: ${baseType}`);
+                return `address${arraySuffix}`;
+            }
+
             const struct = this.findStruct(baseType);
             if (struct) {
                 this._recursionGuard.add(baseType);
@@ -517,6 +560,14 @@ const SolidityParser = (function() {
                     : `()${arraySuffix}`;
             }
 
+            // Unknown type - check if it looks like a contract/interface type
+            // If it starts with uppercase and is not a primitive, treat as address
+            const firstName = baseType.split('.').pop();
+            if (firstName && /^[A-Z]/.test(firstName) && !this.isPrimitive(baseType)) {
+                this.log(`  [INFO] Treating unknown type as address: ${typeName}`);
+                return `address${arraySuffix}`;
+            }
+            
             this.log(`  [WARN] Unknown type: ${typeName}`);
             return this.normalizeType(typeName);
         }

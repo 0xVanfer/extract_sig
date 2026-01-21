@@ -20,7 +20,7 @@
         abiData: [],  // Store generated ABIs per contract
         currentTab: 'functions',
         currentPage: 1,
-        pageSize: 50,
+        pageSize: 10,
         sortField: null,
         sortDirection: 'asc',
         searchQuery: '',
@@ -63,6 +63,8 @@
         
         // Results
         resultsSection: document.getElementById('resultsSection'),
+        proxyInfoBanner: document.getElementById('proxyInfoBanner'),
+        proxyInfoText: document.getElementById('proxyInfoText'),
         filesCount: document.getElementById('filesCount'),
         functionsCount: document.getElementById('functionsCount'),
         errorsCount: document.getElementById('errorsCount'),
@@ -226,6 +228,22 @@
         elements.functionsCount.textContent = state.results.functions.length;
         elements.errorsCount.textContent = state.results.errors.length;
         elements.structsCount.textContent = state.results.stats?.structs || 0;
+        
+        // Show proxy info banner if applicable
+        if (state.metadata && state.metadata.proxy && state.metadata.proxy.isProxy) {
+            const proxy = state.metadata.proxy;
+            const proxyAddr = `<span class="proxy-address">${proxy.proxyAddress}</span>`;
+            const implAddr = `<span class="proxy-address">${proxy.implementationAddress}</span>`;
+            
+            if (proxy.implementationFetchFailed) {
+                elements.proxyInfoText.innerHTML = `Proxy contract detected at ${proxyAddr}. Implementation source unavailable.`;
+            } else {
+                elements.proxyInfoText.innerHTML = `Proxy contract detected at ${proxyAddr}. Showing implementation contract at ${implAddr} (${state.metadata.contractName || 'Contract'}).`;
+            }
+            elements.proxyInfoBanner.classList.remove('hidden');
+        } else {
+            elements.proxyInfoBanner.classList.add('hidden');
+        }
     }
 
     function renderTable() {
@@ -317,7 +335,7 @@
                     <span class="abi-file-name">
                         <span class="icon">📄</span>
                         ${escapeHtml(item.contractName)} 
-                        <span style="color: var(--text-muted); font-weight: normal; font-size: 0.75rem;">(${item.functions.length} functions, ${item.errors.length} errors)</span>
+                        <span style="color: var(--text-muted); font-weight: normal; font-size: 0.75rem;">(${(item.functions || []).length} functions, ${(item.errors || []).length} errors)</span>
                     </span>
                     <div class="abi-actions">
                         <button class="btn-icon-sm copy-abi-btn" data-index="${index}" title="Copy ABI">
@@ -493,6 +511,12 @@
             return;
         }
         
+        // Set loading state on button
+        if (elements.upload4byteBtn) {
+            elements.upload4byteBtn.classList.add('loading');
+            elements.upload4byteBtn.disabled = true;
+        }
+        
         // Collect all signatures
         const functionSignatures = functions.map(f => f.signature);
         const errorSignatures = errors.map(e => e.signature);
@@ -507,47 +531,52 @@
         
         showToast(`Uploading ${allSignatures.length} signatures in ${totalBatches} batches...`, 'info');
         
-        for (let i = 0; i < allSignatures.length; i += BATCH_SIZE) {
-            const batch = allSignatures.slice(i, i + BATCH_SIZE);
-            const batchNum = Math.floor(i / BATCH_SIZE) + 1;
-            
-            try {
-                const response = await fetch('https://www.4byte.directory/api/v1/import-solidity/', {
-                    method: 'POST',
-                    headers: {
-                        'Content-Type': 'application/json'
-                    },
-                    body: JSON.stringify({
-                        source_code: batch.map(sig => `function ${sig};`).join('\n')
-                    })
-                });
+        try {
+            for (let i = 0; i < allSignatures.length; i += BATCH_SIZE) {
+                const batch = allSignatures.slice(i, i + BATCH_SIZE);
+                const batchNum = Math.floor(i / BATCH_SIZE) + 1;
                 
-                if (!response.ok) {
-                    throw new Error(`HTTP ${response.status}: ${response.statusText}`);
+                try {
+                    const response = await fetch('https://www.4byte.directory/api/v1/import-solidity/', {
+                        method: 'POST',
+                        headers: {
+                            'Content-Type': 'application/json'
+                        },
+                        body: JSON.stringify({
+                            source_code: batch.map(sig => `function ${sig};`).join('\n')
+                        })
+                    });
+                    
+                    if (!response.ok) {
+                        throw new Error(`HTTP ${response.status}: ${response.statusText}`);
+                    }
+                    
+                    const data = await response.json();
+                    successCount += data.num_processed || batch.length;
+                    
+                    // Add small delay between batches to avoid rate limiting
+                    if (i + BATCH_SIZE < allSignatures.length) {
+                        await new Promise(resolve => setTimeout(resolve, 500));
+                    }
+                    
+                } catch (error) {
+                    console.error(`Batch ${batchNum} upload error:`, error);
+                    failedCount += batch.length;
                 }
-                
-                const data = await response.json();
-                successCount += data.num_processed || batch.length;
-                
-                showToast(`Batch ${batchNum}/${totalBatches} uploaded`, 'info');
-                
-                // Add small delay between batches to avoid rate limiting
-                if (i + BATCH_SIZE < allSignatures.length) {
-                    await new Promise(resolve => setTimeout(resolve, 500));
-                }
-                
-            } catch (error) {
-                console.error(`Batch ${batchNum} upload error:`, error);
-                failedCount += batch.length;
-                showToast(`Batch ${batchNum}/${totalBatches} failed: ${error.message}`, 'error');
             }
-        }
-        
-        // Final summary
-        if (failedCount === 0) {
-            showToast(`Upload complete! ${successCount} signatures uploaded`);
-        } else {
-            showToast(`Upload complete: ${successCount} succeeded, ${failedCount} failed`, 'warning');
+            
+            // Final summary
+            if (failedCount === 0) {
+                showToast(`Upload complete! ${successCount} signatures uploaded`);
+            } else {
+                showToast(`Upload complete: ${successCount} succeeded, ${failedCount} failed`, 'warning');
+            }
+        } finally {
+            // Remove loading state
+            if (elements.upload4byteBtn) {
+                elements.upload4byteBtn.classList.remove('loading');
+                elements.upload4byteBtn.disabled = false;
+            }
         }
     }
 
@@ -675,7 +704,7 @@
         updateProgress('Parsing URL...', 0);
         
         try {
-            // Fetch files from repository
+            // Fetch files from repository or Etherscan
             const { files, metadata } = await RepoFetcher.fetchSolidityFiles(
                 url,
                 token || null, // Use token if provided
@@ -685,7 +714,16 @@
             
             state.filesCount = files.length;
             state.files = files;
-            updateProgress(`Parsing ${files.length} Solidity files...`, 50);
+            
+            // Show proxy detection message if applicable
+            if (metadata.proxy && metadata.proxy.isProxy) {
+                const proxyNote = metadata.proxy.implementationFetchFailed 
+                    ? `(Proxy detected: ${metadata.proxy.proxyAddress.slice(0, 10)}..., but implementation source unavailable)`
+                    : `(Proxy detected: using implementation ${metadata.proxy.implementationAddress.slice(0, 10)}...)`;
+                updateProgress(`Parsing ${files.length} Solidity files... ${proxyNote}`, 50);
+            } else {
+                updateProgress(`Parsing ${files.length} Solidity files...`, 50);
+            }
             
             // Parse files
             const results = SolidityParser.processFiles(files);
@@ -693,10 +731,34 @@
             updateProgress('Processing complete!', 100, `Functions: ${results.functions.length}, Errors: ${results.errors.length}`);
             
             // Generate ABI data per contract
+            // If Etherscan returned an ABI directly, use it as a fallback
             state.abiData = generateABIData(results);
+            
+            // If this is from Etherscan and we got an ABI, add it
+            if (metadata.platform === 'etherscan' && metadata.abi) {
+                // Add the verified contract ABI as the first entry
+                const contractLabel = metadata.proxy && metadata.proxy.isProxy
+                    ? `${metadata.contractName || 'Implementation'} (via Proxy ${metadata.proxy.proxyAddress.slice(0, 10)}...)`
+                    : metadata.contractName || 'Verified Contract';
+                
+                // Count functions and errors in the Etherscan ABI
+                const etherscanFunctions = metadata.abi.filter(item => item.type === 'function');
+                const etherscanErrors = metadata.abi.filter(item => item.type === 'error');
+                    
+                state.abiData.unshift({
+                    contractName: contractLabel,
+                    abi: metadata.abi,
+                    functions: etherscanFunctions,
+                    errors: etherscanErrors,
+                    source: `Etherscan (Chain ${metadata.chainId})`,
+                    address: metadata.address,
+                    proxyAddress: metadata.proxy ? metadata.proxy.proxyAddress : null
+                });
+            }
             
             // Update state
             state.results = results;
+            state.metadata = metadata;  // Store metadata for later use
             state.currentPage = 1;
             state.searchQuery = '';
             state.sortField = null;

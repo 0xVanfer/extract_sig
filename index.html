@@ -37,7 +37,7 @@
                             <input 
                                 type="text" 
                                 id="repoUrl" 
-                                placeholder="https://github.com/user/repo or https://github.com/user/repo/tree/main/contracts"
+                                placeholder="GitHub/GitLab repo URL or Etherscan contract address URL"
                                 autocomplete="off"
                                 spellcheck="false"
                             >
@@ -60,9 +60,10 @@
 
                     <div class="url-examples">
                         <span class="examples-label">Examples:</span>
-                        <button class="example-btn" data-url="https://github.com/OpenZeppelin/openzeppelin-contracts/tree/master/contracts/token/ERC20">OpenZeppelin ERC20</button>
-                        <button class="example-btn" data-url="https://github.com/Uniswap/v3-core/tree/main/contracts">Uniswap V3</button>
-                        <button class="example-btn" data-url="https://github.com/aave/aave-v3-core/tree/master/contracts">Aave V3</button>
+                        <button class="example-btn" data-url="https://github.com/OpenZeppelin/openzeppelin-contracts">OpenZeppelin</button>
+                        <button class="example-btn" data-url="https://github.com/Uniswap/v3-core">Uniswap V3</button>
+                        <button class="example-btn" data-url="https://etherscan.io/address/0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2">WETH</button>
+                        <button class="example-btn" data-url="https://etherscan.io/address/0x7a250d5630B4cF539739dF2C5dAcb4c659F2488D">Uniswap Router</button>
                     </div>
                     
                     <!-- Branch selection (always visible) -->
@@ -91,10 +92,12 @@
                         <div class="modal-body">
                             <h4>Supported URL Formats</h4>
                             <ul>
-                                <li><strong>Repository Root:</strong> <code>https://github.com/user/repo</code></li>
-                                <li><strong>Specific Directory:</strong> <code>https://github.com/user/repo/tree/main/contracts</code></li>
-                                <li><strong>Single File:</strong> <code>https://github.com/user/repo/blob/main/Contract.sol</code></li>
+                                <li><strong>GitHub Repository:</strong> <code>https://github.com/user/repo</code></li>
                                 <li><strong>GitLab Repository:</strong> <code>https://gitlab.com/user/repo</code></li>
+                                <li><strong>Etherscan Contract:</strong> <code>https://etherscan.io/address/0x...</code></li>
+                                <li><strong>BSCScan Contract:</strong> <code>https://bscscan.com/address/0x...</code></li>
+                                <li><strong>Arbiscan Contract:</strong> <code>https://arbiscan.io/address/0x...</code></li>
+                                <li><strong>Other Explorers:</strong> Polygonscan, Basescan, Optimism, etc.</li>
                             </ul>
                             
                             <h4>Features</h4>
@@ -104,14 +107,17 @@
                                 <li>❌ Extracts custom error definitions</li>
                                 <li>📦 Flattens struct parameters to tuple types</li>
                                 <li>🔄 Normalizes types (e.g., <code>address payable</code> → <code>address</code>)</li>
+                                <li>🔗 Auto-converts interface types (IERC20, etc.) to <code>address</code></li>
                                 <li>#️⃣ Computes Keccak-256 function selectors (4-byte)</li>
+                                <li>📋 Fetches verified contract ABI from Etherscan</li>
                             </ul>
 
                             <h4>Notes</h4>
                             <ul>
                                 <li>GitHub API has rate limits (unauthenticated: 60 requests/hour)</li>
-                                <li>Large repositories may take longer to load</li>
+                                <li>Files are fetched in parallel batches for speed</li>
                                 <li>Private repositories require an Access Token</li>
+                                <li>Etherscan contracts must be verified to fetch source</li>
                             </ul>
                         </div>
                     </div>
@@ -148,6 +154,12 @@
 
             <!-- Results Section -->
             <section id="resultsSection" class="results-section hidden">
+                <!-- Proxy Info Banner -->
+                <div id="proxyInfoBanner" class="proxy-info-banner hidden">
+                    <span class="proxy-icon">🔗</span>
+                    <span id="proxyInfoText"></span>
+                </div>
+                
                 <!-- Stats -->
                 <div class="stats-row">
                     <div class="stat-card">
@@ -204,6 +216,13 @@
                             <button class="tab-btn" data-tab="all">All</button>
                         </div>
                         <div class="export-group">
+                            <button id="upload4byteBtn" class="btn btn-icon btn-success-icon" title="Upload to 4byte.directory">
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+                                    <polyline points="17 8 12 3 7 8"/>
+                                    <line x1="12" y1="3" x2="12" y2="15"/>
+                                </svg>
+                            </button>
                             <button id="copyBtn" class="btn btn-icon" title="Copy to clipboard">
                                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                                     <rect x="9" y="9" width="13" height="13" rx="2" ry="2"/>
@@ -263,10 +282,10 @@
                         </svg>
                     </button>
                     <select id="pageSize" class="page-size">
-                        <option value="25">25 / page</option>
-                        <option value="50" selected>50 / page</option>
+                        <option value="10" selected>10 / page</option>
+                        <option value="20">20 / page</option>
+                        <option value="50">50 / page</option>
                         <option value="100">100 / page</option>
-                        <option value="all">All</option>
                     </select>
                 </div>
 
@@ -275,25 +294,6 @@
                     <div class="abi-list" id="abiList">
                         <!-- ABI items will be inserted here -->
                     </div>
-                </div>
-
-                <!-- 4byte Upload Section -->
-                <div class="upload-4byte-section">
-                    <div class="upload-4byte-info">
-                        <span class="icon">🌐</span>
-                        <div class="upload-4byte-text">
-                            <h4>Upload to 4byte.directory</h4>
-                            <p>Submit extracted function and error signatures to the public signature database</p>
-                        </div>
-                    </div>
-                    <button id="upload4byteBtn" class="btn btn-success">
-                        <span class="btn-text">📤 Upload Signatures</span>
-                        <span class="btn-loading">
-                            <svg class="spinner" viewBox="0 0 24 24">
-                                <circle cx="12" cy="12" r="10" stroke="currentColor" stroke-width="3" fill="none" stroke-dasharray="31.4 31.4" stroke-linecap="round"/>
-                            </svg>
-                        </span>
-                    </button>
                 </div>
             </section>
 

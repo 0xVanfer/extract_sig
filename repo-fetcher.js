@@ -1,15 +1,348 @@
 /**
- * Repository Fetcher - Fetch Solidity files from GitHub/GitLab
+ * Repository Fetcher - Fetch Solidity files from GitHub/GitLab/Etherscan
  * 
  * Supports:
  * - GitHub repository URLs
  * - GitLab repository URLs (including self-hosted/internal)
+ * - Etherscan contract URLs (and compatible explorers)
  * - Specific directory paths
  * - Single file URLs
  */
 
 const RepoFetcher = (function() {
     'use strict';
+
+    // =========================================================================
+    // Etherscan Configuration
+    // =========================================================================
+
+    // Etherscan API keys for rotation (to avoid rate limiting)
+    const ETHERSCAN_API_KEYS = [
+        'B74HQUR15VESEHDE1HWQSFF6HGDDJ8C9RH',
+        '69TECUX4UTVCG19HPW6SRTUW5YHT1J8JZX',
+        '6JEUZGXV6NCGQEMKSWEGI46MJRK1QDWJ8C'
+    ];
+    let apiKeyIndex = 0;
+
+    function getNextApiKey() {
+        const key = ETHERSCAN_API_KEYS[apiKeyIndex];
+        apiKeyIndex = (apiKeyIndex + 1) % ETHERSCAN_API_KEYS.length;
+        return key;
+    }
+
+    // Explorer domain to chain ID mapping
+    const EXPLORER_CHAIN_MAP = {
+        // Etherscan V2 API supported chains
+        'etherscan.io': '1',
+        'optimistic.etherscan.io': '10',
+        'bscscan.com': '56',
+        'gnosisscan.io': '100',
+        'polygonscan.com': '137',
+        'sonicscan.org': '146',
+        'ftmscan.com': '250',
+        'fraxscan.com': '252',
+        'zkevm.polygonscan.com': '1101',
+        'moonscan.io': '1284',
+        'mantlescan.xyz': '5000',
+        'basescan.org': '8453',
+        'arbiscan.io': '42161',
+        'celoscan.io': '42220',
+        'snowtrace.io': '43114',
+        'lineascan.build': '59144',
+        'blastscan.io': '81457',
+        'scrollscan.com': '534352',
+        // Routescan chains (different API endpoint)
+        'avascan.info': '43114',
+        'wemixscan.com': '1111',
+    };
+
+    // Chains that use Routescan API instead of Etherscan V2
+    const ROUTESCAN_CHAINS = new Set(['43114', '1111']);
+
+    function isRoutescanChain(chainId) {
+        return ROUTESCAN_CHAINS.has(String(chainId));
+    }
+
+    function getEtherscanApiUrl(chainId) {
+        const normalizedChainId = String(chainId);
+        if (isRoutescanChain(normalizedChainId)) {
+            return `https://api.routescan.io/v2/network/mainnet/evm/${normalizedChainId}/etherscan/api`;
+        }
+        return 'https://api.etherscan.io/v2/api';
+    }
+
+    /**
+     * Check if URL is an Etherscan-compatible explorer link
+     */
+    function isEtherscanLink(url) {
+        try {
+            const urlObj = new URL(url);
+            const hostname = urlObj.hostname.replace('www.', '');
+            return Object.keys(EXPLORER_CHAIN_MAP).some(domain => 
+                hostname === domain || hostname.endsWith('.' + domain)
+            );
+        } catch {
+            return false;
+        }
+    }
+
+    /**
+     * Extract chain ID from Etherscan URL
+     */
+    function getChainIdFromUrl(url) {
+        try {
+            const urlObj = new URL(url);
+            const hostname = urlObj.hostname.replace('www.', '');
+            for (const [domain, chainId] of Object.entries(EXPLORER_CHAIN_MAP)) {
+                if (hostname === domain || hostname.endsWith('.' + domain)) {
+                    return chainId;
+                }
+            }
+        } catch {}
+        return null;
+    }
+
+    /**
+     * Extract contract address from Etherscan URL
+     */
+    function extractContractAddress(url) {
+        // Pattern: /address/0x... or /token/0x...
+        const match = url.match(/\/(address|token)\/(0x[a-fA-F0-9]{40})/i);
+        return match ? match[2] : null;
+    }
+
+    /**
+     * Fetch contract source code from Etherscan API
+     */
+    async function fetchEtherscanSource(chainId, address, onProgress = null) {
+        const apiUrl = getEtherscanApiUrl(chainId);
+        const isRoutescan = isRoutescanChain(chainId);
+        const apiKey = getNextApiKey();
+
+        const params = new URLSearchParams({
+            module: 'contract',
+            action: 'getsourcecode',
+            address: address,
+            apikey: apiKey
+        });
+
+        // Etherscan V2 requires chainid, Routescan doesn't
+        if (!isRoutescan) {
+            params.set('chainid', chainId);
+        }
+
+        const fetchUrl = `${apiUrl}?${params}`;
+        console.log('[Etherscan] Fetching source:', fetchUrl);
+
+        if (onProgress) onProgress('Fetching contract source from Etherscan...');
+
+        const response = await fetch(fetchUrl);
+        if (!response.ok) {
+            throw new Error(`Etherscan API error: ${response.status}`);
+        }
+
+        const data = await response.json();
+        
+        if (data.status === '0') {
+            throw new Error(data.result || 'Contract source not found');
+        }
+
+        const result = data.result[0];
+        
+        if (!result.SourceCode && !result.ABI) {
+            throw new Error('Contract is not verified on Etherscan');
+        }
+
+        return result;
+    }
+
+    /**
+     * Parse Etherscan source code response to extract files
+     */
+    function parseEtherscanSourceCode(sourceResult) {
+        const files = [];
+        const contractName = sourceResult.ContractName || 'Contract';
+        let sourceCode = sourceResult.SourceCode;
+
+        // Check if source code is JSON (multi-file format)
+        if (sourceCode.startsWith('{{')) {
+            // Remove extra braces (Etherscan returns {{...}})
+            sourceCode = sourceCode.slice(1, -1);
+        }
+
+        try {
+            // Try to parse as JSON (multi-file or standard input)
+            const parsed = JSON.parse(sourceCode);
+            
+            if (parsed.sources) {
+                // Standard Solidity JSON input format
+                for (const [filePath, fileData] of Object.entries(parsed.sources)) {
+                    if (filePath.endsWith('.sol') && !filePath.endsWith('.t.sol')) {
+                        files.push({
+                            path: filePath,
+                            content: fileData.content
+                        });
+                    }
+                }
+            } else {
+                // Simple object with file paths as keys
+                for (const [filePath, content] of Object.entries(parsed)) {
+                    if (filePath.endsWith('.sol') && !filePath.endsWith('.t.sol')) {
+                        files.push({
+                            path: filePath,
+                            content: typeof content === 'string' ? content : content.content
+                        });
+                    }
+                }
+            }
+        } catch (e) {
+            // Single file, plain source code
+            files.push({
+                path: `${contractName}.sol`,
+                content: sourceCode
+            });
+        }
+
+        return files;
+    }
+
+    /**
+     * Fetch contract ABI from Etherscan
+     */
+    async function fetchEtherscanABI(chainId, address) {
+        const apiUrl = getEtherscanApiUrl(chainId);
+        const isRoutescan = isRoutescanChain(chainId);
+        const apiKey = getNextApiKey();
+
+        const params = new URLSearchParams({
+            module: 'contract',
+            action: 'getabi',
+            address: address,
+            apikey: apiKey
+        });
+
+        if (!isRoutescan) {
+            params.set('chainid', chainId);
+        }
+
+        const fetchUrl = `${apiUrl}?${params}`;
+        console.log('[Etherscan] Fetching ABI:', fetchUrl);
+
+        const response = await fetch(fetchUrl);
+        if (!response.ok) {
+            throw new Error(`Etherscan API error: ${response.status}`);
+        }
+
+        const data = await response.json();
+        
+        if (data.status === '0') {
+            throw new Error(data.result || 'ABI not found');
+        }
+
+        return JSON.parse(data.result);
+    }
+
+    /**
+     * Check if a contract is a proxy and get the implementation address
+     * Supports: EIP-1967, EIP-1822 (UUPS), OpenZeppelin Transparent Proxy, etc.
+     */
+    async function getProxyImplementation(chainId, address, onProgress = null) {
+        const apiUrl = getEtherscanApiUrl(chainId);
+        const isRoutescan = isRoutescanChain(chainId);
+        const apiKey = getNextApiKey();
+
+        // First, try Etherscan's native proxy detection API
+        const params = new URLSearchParams({
+            module: 'contract',
+            action: 'getsourcecode',
+            address: address,
+            apikey: apiKey
+        });
+
+        if (!isRoutescan) {
+            params.set('chainid', chainId);
+        }
+
+        try {
+            const fetchUrl = `${apiUrl}?${params}`;
+            const response = await fetch(fetchUrl);
+            if (!response.ok) return null;
+
+            const data = await response.json();
+            if (data.status === '0' || !data.result[0]) return null;
+
+            const result = data.result[0];
+            
+            // Check if Etherscan detected this as a proxy
+            // Etherscan returns Implementation field for verified proxies
+            if (result.Implementation && result.Implementation !== '') {
+                console.log(`[Etherscan] Detected proxy, implementation: ${result.Implementation}`);
+                return result.Implementation;
+            }
+
+            // Check if the contract name contains common proxy patterns
+            const contractName = (result.ContractName || '').toLowerCase();
+            const isLikelyProxy = contractName.includes('proxy') || 
+                                  contractName.includes('upgradeable') ||
+                                  contractName.includes('beacon');
+
+            if (!isLikelyProxy) {
+                return null;
+            }
+
+            // Try to read implementation from storage slots
+            // EIP-1967 implementation slot: 0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc
+            // EIP-1967 beacon slot: 0xa3f0ad74e5423aebfd80d3ef4346578335a9a72aeaee59ff6cb3582b35133d50
+            // OpenZeppelin implementation slot: 0x7050c9e0f4ca769c69bd3a8ef740bc37934f8e2c036e5a723fd8ee048ed3f8c3
+
+            const implementationSlots = [
+                '0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc', // EIP-1967
+                '0x7050c9e0f4ca769c69bd3a8ef740bc37934f8e2c036e5a723fd8ee048ed3f8c3', // OpenZeppelin
+            ];
+
+            for (const slot of implementationSlots) {
+                try {
+                    const storageParams = new URLSearchParams({
+                        module: 'proxy',
+                        action: 'eth_getStorageAt',
+                        address: address,
+                        position: slot,
+                        tag: 'latest',
+                        apikey: apiKey
+                    });
+
+                    if (!isRoutescan) {
+                        storageParams.set('chainid', chainId);
+                    }
+
+                    const storageUrl = `${apiUrl}?${storageParams}`;
+                    const storageResponse = await fetch(storageUrl);
+                    if (!storageResponse.ok) continue;
+
+                    const storageData = await storageResponse.json();
+                    if (storageData.result && storageData.result !== '0x0000000000000000000000000000000000000000000000000000000000000000') {
+                        // Extract address from storage value (last 40 hex chars)
+                        const implAddress = '0x' + storageData.result.slice(-40);
+                        if (implAddress !== '0x0000000000000000000000000000000000000000') {
+                            console.log(`[Etherscan] Found implementation in storage slot: ${implAddress}`);
+                            return implAddress;
+                        }
+                    }
+                } catch (e) {
+                    console.warn(`Failed to read storage slot ${slot}:`, e);
+                }
+            }
+
+        } catch (e) {
+            console.warn('Error checking proxy:', e);
+        }
+
+        return null;
+    }
+
+    // =========================================================================
+    // GitHub/GitLab URL Parser
+    // =========================================================================
 
     /**
      * Parse repository URL and extract components
@@ -219,7 +552,8 @@ const RepoFetcher = (function() {
     }
 
     /**
-     * GitHub API - Fetch file contents
+     * GitHub API - Fetch file contents in parallel batches
+     * Optimized for speed: fetches multiple files concurrently
      */
     async function fetchGitHubFiles(owner, repo, branch, files, token = null, onProgress = null) {
         const headers = {};
@@ -228,29 +562,48 @@ const RepoFetcher = (function() {
         }
 
         const results = [];
+        const BATCH_SIZE = 10;  // Fetch 10 files in parallel
+        const totalFiles = files.length;
         let completed = 0;
 
-        for (const file of files) {
+        if (onProgress) {
+            onProgress(`Fetching ${totalFiles} files in parallel...`);
+        }
+
+        // Process files in batches
+        for (let i = 0; i < files.length; i += BATCH_SIZE) {
+            const batch = files.slice(i, i + BATCH_SIZE);
+            
+            // Fetch all files in this batch in parallel
+            const batchPromises = batch.map(async (file) => {
+                try {
+                    const content = await fetchText(
+                        `https://raw.githubusercontent.com/${owner}/${repo}/${branch}/${file.path}`,
+                        headers
+                    );
+                    return {
+                        path: file.path,
+                        content: content
+                    };
+                } catch (e) {
+                    console.warn(`Failed to fetch ${file.path}:`, e);
+                    return null;
+                }
+            });
+
+            const batchResults = await Promise.all(batchPromises);
+            
+            // Add successful results
+            for (const result of batchResults) {
+                if (result) {
+                    results.push(result);
+                }
+                completed++;
+            }
+
             if (onProgress) {
-                onProgress(`Fetching file (${completed + 1}/${files.length}): ${file.path}`);
+                onProgress(`Fetched ${completed}/${totalFiles} files...`);
             }
-
-            try {
-                // Use raw.githubusercontent.com for file content
-                const content = await fetchText(
-                    `https://raw.githubusercontent.com/${owner}/${repo}/${branch}/${file.path}`,
-                    headers
-                );
-                
-                results.push({
-                    path: file.path,
-                    content: content
-                });
-            } catch (e) {
-                console.warn(`Failed to fetch ${file.path}:`, e);
-            }
-
-            completed++;
         }
 
         return results;
@@ -339,6 +692,10 @@ const RepoFetcher = (function() {
     /**
      * GitLab API - Fetch file contents
      */
+    /**
+     * GitLab API - Fetch file contents in parallel batches
+     * Optimized for speed: fetches multiple files concurrently
+     */
     async function fetchGitLabFiles(apiUrl, projectId, branch, files, token = null, onProgress = null) {
         const headers = {};
         if (token) {
@@ -346,44 +703,163 @@ const RepoFetcher = (function() {
         }
 
         const results = [];
+        const BATCH_SIZE = 10;  // Fetch 10 files in parallel
+        const totalFiles = files.length;
         let completed = 0;
 
-        for (const file of files) {
+        if (onProgress) {
+            onProgress(`Fetching ${totalFiles} files in parallel...`);
+        }
+
+        // Process files in batches
+        for (let i = 0; i < files.length; i += BATCH_SIZE) {
+            const batch = files.slice(i, i + BATCH_SIZE);
+            
+            // Fetch all files in this batch in parallel
+            const batchPromises = batch.map(async (file) => {
+                try {
+                    const encodedPath = encodeURIComponent(file.path);
+                    const content = await fetchText(
+                        `${apiUrl}/projects/${projectId}/repository/files/${encodedPath}/raw?ref=${branch}`,
+                        headers
+                    );
+                    return {
+                        path: file.path,
+                        content: content
+                    };
+                } catch (e) {
+                    console.warn(`Failed to fetch ${file.path}:`, e);
+                    return null;
+                }
+            });
+
+            const batchResults = await Promise.all(batchPromises);
+            
+            // Add successful results
+            for (const result of batchResults) {
+                if (result) {
+                    results.push(result);
+                }
+                completed++;
+            }
+
             if (onProgress) {
-                onProgress(`Fetching file (${completed + 1}/${files.length}): ${file.path}`);
+                onProgress(`Fetched ${completed}/${totalFiles} files...`);
             }
-
-            try {
-                const encodedPath = encodeURIComponent(file.path);
-                
-                // For raw endpoint, we need to fetch as text
-                const content = await fetchText(
-                    `${apiUrl}/projects/${projectId}/repository/files/${encodedPath}/raw?ref=${branch}`,
-                    headers
-                );
-                
-                results.push({
-                    path: file.path,
-                    content: content
-                });
-            } catch (e) {
-                console.warn(`Failed to fetch ${file.path}:`, e);
-            }
-
-            completed++;
         }
 
         return results;
     }
 
     /**
-     * Main function - Fetch all Solidity files from a repository URL
-     * @param {string} url - Repository URL
-     * @param {string|null} token - Access token for private repos
+     * Fetch contract source from Etherscan-compatible explorer
+     * Automatically detects proxy contracts and fetches implementation
+     */
+    async function fetchFromEtherscan(url, onProgress = null) {
+        const chainId = getChainIdFromUrl(url);
+        const address = extractContractAddress(url);
+
+        if (!chainId) {
+            throw new Error('Could not determine chain from URL');
+        }
+
+        if (!address) {
+            throw new Error('Could not extract contract address from URL');
+        }
+
+        if (onProgress) {
+            onProgress(`Fetching contract ${address.slice(0, 10)}... from Etherscan...`);
+        }
+
+        // Fetch source code
+        let sourceResult = await fetchEtherscanSource(chainId, address, onProgress);
+        
+        // Check if this is a proxy contract
+        let proxyInfo = null;
+        let implementationAddress = null;
+        
+        // Etherscan returns Implementation field for verified proxies
+        if (sourceResult.Implementation && sourceResult.Implementation !== '') {
+            implementationAddress = sourceResult.Implementation;
+        } else {
+            // Try to detect proxy via other means
+            implementationAddress = await getProxyImplementation(chainId, address, onProgress);
+        }
+        
+        // If this is a proxy, fetch the implementation contract instead
+        if (implementationAddress) {
+            if (onProgress) {
+                onProgress(`Detected proxy contract, fetching implementation ${implementationAddress.slice(0, 10)}...`);
+            }
+            
+            proxyInfo = {
+                isProxy: true,
+                proxyAddress: address,
+                proxyContractName: sourceResult.ContractName,
+                implementationAddress: implementationAddress
+            };
+            
+            try {
+                // Fetch the implementation contract's source code
+                sourceResult = await fetchEtherscanSource(chainId, implementationAddress, onProgress);
+                console.log(`[Etherscan] Fetched implementation contract: ${sourceResult.ContractName}`);
+            } catch (e) {
+                console.warn('Failed to fetch implementation source, using proxy source:', e);
+                proxyInfo.implementationFetchFailed = true;
+            }
+        }
+        
+        // Parse source code into files
+        const files = parseEtherscanSourceCode(sourceResult);
+
+        if (files.length === 0) {
+            throw new Error('No Solidity source files found in contract');
+        }
+
+        // Also try to get the ABI for later use (from implementation if proxy)
+        let abi = null;
+        const abiAddress = implementationAddress || address;
+        try {
+            abi = await fetchEtherscanABI(chainId, abiAddress);
+        } catch (e) {
+            console.warn('Could not fetch ABI:', e);
+        }
+
+        if (onProgress) {
+            const proxyNote = proxyInfo ? ' (implementation)' : '';
+            onProgress(`Found ${files.length} source files${proxyNote}`);
+        }
+
+        return {
+            files: files,
+            metadata: {
+                platform: 'etherscan',
+                chainId: chainId,
+                address: proxyInfo ? implementationAddress : address,
+                contractName: sourceResult.ContractName,
+                compiler: sourceResult.CompilerVersion,
+                optimization: sourceResult.OptimizationUsed === '1',
+                runs: parseInt(sourceResult.Runs) || 200,
+                totalFiles: files.length,
+                abi: abi,  // Include ABI if available
+                proxy: proxyInfo  // Include proxy info if detected
+            }
+        };
+    }
+
+    /**
+     * Main function - Fetch all Solidity files from a repository URL or Etherscan link
+     * @param {string} url - Repository URL or Etherscan contract URL
+     * @param {string|null} token - Access token for private repos (or Etherscan API key)
      * @param {Function|null} onProgress - Progress callback
-     * @param {string|null} branch - Override branch (optional)
+     * @param {string|null} branch - Override branch (optional, for repos only)
      */
     async function fetchSolidityFiles(url, token = null, onProgress = null, branch = null) {
+        // Check if this is an Etherscan link
+        if (isEtherscanLink(url)) {
+            return fetchFromEtherscan(url, onProgress);
+        }
+
         const parsed = parseUrl(url);
         
         // Override branch if provided
@@ -551,15 +1027,34 @@ const RepoFetcher = (function() {
 
     // Public API
     return {
+        // URL parsing
         parseUrl,
+        isEtherscanLink,
+        getChainIdFromUrl,
+        extractContractAddress,
+        
+        // Main functions
         fetchSolidityFiles,
         getBranches,
+        
+        // GitHub functions
         getGitHubDefaultBranch,
         getGitHubTree,
         fetchGitHubFiles,
+        
+        // GitLab functions
         getGitLabProjectId,
         getGitLabTree,
-        fetchGitLabFiles
+        fetchGitLabFiles,
+        
+        // Etherscan functions
+        fetchEtherscanSource,
+        fetchEtherscanABI,
+        parseEtherscanSourceCode,
+        fetchFromEtherscan,
+        
+        // Constants
+        EXPLORER_CHAIN_MAP
     };
 })();
 

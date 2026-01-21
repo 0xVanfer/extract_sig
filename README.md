@@ -1,20 +1,23 @@
 # Solidity Signature Extractor
 
-A pure static web application for extracting function and error signatures from Solidity smart contracts in GitHub/GitLab repositories.
+A pure static web application for extracting function and error signatures from Solidity smart contracts in GitHub/GitLab repositories or verified Etherscan contracts.
 
 ## Features
 
-- 🔍 **Direct Repository Access** - Supports GitHub and GitLab repository URLs (including self-hosted instances)
+- 🔍 **Multi-Source Support** - GitHub, GitLab, and Etherscan-compatible explorers
+- ⚡ **Fast Parallel Fetching** - Batch downloads files in parallel for speed
 - 📤 **Function Extraction** - Extracts only `public`/`external` functions
 - ❌ **Error Extraction** - Extracts custom `error` definitions
 - 📦 **Struct Flattening** - Flattens struct parameters to tuple types
 - 🔄 **Type Normalization** - Handles type aliases (e.g., `uint` → `uint256`, `address payable` → `address`)
+- 🔗 **Interface Type Conversion** - Auto-converts interface types (IERC20, ISwapRouter, etc.) to `address`
 - #️⃣ **Selector Computation** - Calculates Keccak-256 4-byte selectors
 - 🔐 **Private Repository Support** - Access private repos via Access Token
 - 📊 **Search & Filter** - Quick search and filter results
 - 💾 **Export** - Export to Markdown, JSON, or CSV format
 - 📤 **4byte.directory Upload** - Submit signatures to the public database (batch upload)
 - 📝 **ABI Generation** - Auto-generate contract ABI JSON
+- 📋 **Etherscan ABI** - Fetch verified contract ABI directly
 
 ## Quick Start
 
@@ -43,26 +46,42 @@ Deploy directly to any static file hosting service:
 
 ## Supported URL Formats
 
-The extractor automatically detects the repository from any URL and scans **all `.sol` files** in the entire repository (not just a specific directory). You can provide any of these URL formats:
+### GitHub/GitLab Repositories
 
-| Format             | Example                                                     |
-| ------------------ | ----------------------------------------------------------- |
-| Repository Root    | `https://github.com/user/repo`                              |
-| Specific Directory | `https://github.com/user/repo/tree/main/contracts`          |
-| Single File        | `https://github.com/user/repo/blob/main/Contract.sol`       |
-| With Line Number   | `https://github.com/user/repo/blob/main/Contract.sol#L123`  |
-| GitLab Repository  | `https://gitlab.com/user/repo`                              |
-| GitLab File        | `https://gitlab.com/user/repo/-/blob/main/Contract.sol#L45` |
-| Self-hosted GitLab | `http://gitlab.internal/group/project`                      |
+The extractor automatically detects the repository from any URL and scans **all `.sol` files** in the entire repository.
 
-> **Note:** Regardless of the URL path you provide, the tool will always search all `.sol` files in the repository root.
+| Format             | Example                                                    |
+| ------------------ | ---------------------------------------------------------- |
+| Repository Root    | `https://github.com/user/repo`                             |
+| Specific Directory | `https://github.com/user/repo/tree/main/contracts`         |
+| Single File        | `https://github.com/user/repo/blob/main/Contract.sol`      |
+| With Line Number   | `https://github.com/user/repo/blob/main/Contract.sol#L123` |
+| GitLab Repository  | `https://gitlab.com/user/repo`                             |
+| Self-hosted GitLab | `http://gitlab.internal/group/project`                     |
+
+### Etherscan-Compatible Explorers
+
+Supports verified contracts from multiple block explorers:
+
+| Explorer    | Example URL                                     |
+| ----------- | ----------------------------------------------- |
+| Etherscan   | `https://etherscan.io/address/0x...`            |
+| BSCScan     | `https://bscscan.com/address/0x...`             |
+| Polygonscan | `https://polygonscan.com/address/0x...`         |
+| Arbiscan    | `https://arbiscan.io/address/0x...`             |
+| Basescan    | `https://basescan.org/address/0x...`            |
+| Optimism    | `https://optimistic.etherscan.io/address/0x...` |
+| Snowtrace   | `https://snowtrace.io/address/0x...`            |
+| FTMScan     | `https://ftmscan.com/address/0x...`             |
+
+> **Note:** Contracts must be verified on Etherscan to fetch source code and ABI.
 
 ## URL Parameters
 
 You can specify a repository via URL parameters:
 
 ```
-http://localhost:8080?repo=https://github.com/OpenZeppelin/openzeppelin-contracts/tree/master/contracts/token/ERC20
+http://localhost:8080?repo=https://github.com/OpenZeppelin/openzeppelin-contracts
 ```
 
 ## Project Structure
